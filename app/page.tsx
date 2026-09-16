@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import type { Session } from "@supabase/supabase-js";
 import Image from "next/image";
@@ -48,6 +48,10 @@ export default function Home() {
   const [unidad, setUnidad] = useState("");
   const [stockActual, setStockActual] = useState("");
   const [stockMinimo, setStockMinimo] = useState("");
+
+  // Evita registrar el mismo producto dos veces al mismo tiempo
+  const agregandoProductoRef = useRef(false);
+  const [agregandoProducto, setAgregandoProducto] = useState(false);
 
   // MOVIMIENTOS
   const [movimientos, setMovimientos] = useState<Movimiento[]>([]);
@@ -153,69 +157,83 @@ export default function Home() {
   };
 
   const agregarProducto = async (e: FormEvent) => {
-  e.preventDefault();
+    e.preventDefault();
 
-  const stockInicial = Number(stockActual);
-
-  if (stockInicial < 0) {
-    setMensaje("❌ El stock inicial no puede ser negativo");
-    return;
-  }
-
-  // Creamos primero el producto con stock 0.
-  // El stock real se registrará mediante un movimiento.
-  const { data: productoCreado, error: errorProducto } = await supabase
-    .from("productos")
-    .insert({
-      nombre,
-      unidad,
-      stock_actual: 0,
-      stock_minimo: Number(stockMinimo),
-    })
-    .select("id")
-    .single();
-
-  if (errorProducto) {
-    setMensaje("❌ " + errorProducto.message);
-    return;
-  }
-
-  // Si comienza con stock, registramos su origen en el historial.
-  if (stockInicial > 0) {
-    const { error: errorMovimiento } = await supabase
-      .from("movimientos")
-      .insert({
-        producto_id: productoCreado.id,
-        tipo: "ajuste",
-        cantidad: stockInicial,
-        precio_total: null,
-        lugar: null,
-        nota: "Stock inicial",
-      });
-
-    if (errorMovimiento) {
-      // Si falla el movimiento, eliminamos el producto recién creado
-      // para no dejar datos inconsistentes.
-      await supabase
-        .from("productos")
-        .delete()
-        .eq("id", productoCreado.id);
-
-      setMensaje("❌ No se pudo registrar el stock inicial");
+    // Evita que la función se ejecute dos veces al mismo tiempo
+    if (agregandoProductoRef.current) {
       return;
     }
-  }
 
-  setNombre("");
-  setUnidad("");
-  setStockActual("");
-  setStockMinimo("");
+    agregandoProductoRef.current = true;
+    setAgregandoProducto(true);
 
-  setMensaje("✅ Producto agregado correctamente");
+    try {
+      const stockInicial = Number(stockActual);
 
-  await cargarProductos();
-  await cargarMovimientos();
-};
+      if (stockInicial < 0) {
+        setMensaje("❌ El stock inicial no puede ser negativo");
+        return;
+      }
+
+      // Creamos primero el producto con stock 0.
+      // El stock real se registrará mediante un movimiento.
+      const { data: productoCreado, error: errorProducto } =
+        await supabase
+          .from("productos")
+          .insert({
+            nombre,
+            unidad,
+            stock_actual: 0,
+            stock_minimo: Number(stockMinimo),
+          })
+          .select("id")
+          .single();
+
+      if (errorProducto) {
+        setMensaje("❌ " + errorProducto.message);
+        return;
+      }
+
+      // Si comienza con stock, registramos su origen en el historial.
+      if (stockInicial > 0) {
+        const { error: errorMovimiento } = await supabase
+          .from("movimientos")
+          .insert({
+            producto_id: productoCreado.id,
+            tipo: "ajuste",
+            cantidad: stockInicial,
+            precio_total: null,
+            lugar: null,
+            nota: "Stock inicial",
+          });
+
+        if (errorMovimiento) {
+          // Si falla el movimiento, eliminamos el producto recién creado
+          // para no dejar datos inconsistentes.
+          await supabase
+            .from("productos")
+            .delete()
+            .eq("id", productoCreado.id);
+
+          setMensaje("❌ No se pudo registrar el stock inicial");
+          return;
+        }
+      }
+
+      setNombre("");
+      setUnidad("");
+      setStockActual("");
+      setStockMinimo("");
+
+      setMensaje("✅ Producto agregado correctamente");
+
+      await cargarProductos();
+      await cargarMovimientos();
+    } finally {
+      agregandoProductoRef.current = false;
+      setAgregandoProducto(false);
+    }
+  };
 
   const registrarMovimiento = async (e: FormEvent) => {
     e.preventDefault();
@@ -572,8 +590,20 @@ export default function Home() {
                   />
                 </div>
 
-                <button style={botonPrincipal} type="submit">
-                  + Agregar producto
+                <button
+                  style={{
+                    ...botonPrincipal,
+                    opacity: agregandoProducto ? 0.6 : 1,
+                    cursor: agregandoProducto
+                      ? "not-allowed"
+                      : "pointer",
+                  }}
+                  type="submit"
+                  disabled={agregandoProducto}
+                >
+                  {agregandoProducto
+                    ? "Agregando..."
+                    : "+ Agregar producto"}
                 </button>
               </form>
             </section>
